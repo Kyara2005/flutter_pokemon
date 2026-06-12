@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:infinite_scroll_pagination/infinite_scroll_pagination.dart';
+
 
 void main() {
   runApp(const PokemonApp());
@@ -31,50 +33,56 @@ class PokemonPage extends StatefulWidget {
 }
 
 class _PokemonPageState extends State<PokemonPage> {
-  List<dynamic> allPokemons = [];
-  List<dynamic> filteredPokemons = [];
-  final TextEditingController searchController = TextEditingController();
-  Future<void> fetchPokemons() async {
+  static const int _pageSize = 20;
+
+  late final PagingController<int, dynamic> _pagingController =
+      PagingController(
+    getNextPageKey: (state) {
+      if (state.lastPageIsEmpty) return null;
+      return state.pages?.length ?? 0;
+    },
+    fetchPage: _fetchPage,
+  );
+
+  Future<List<dynamic>> _fetchPage(int pageKey) async {
+    final offset = pageKey * _pageSize;
+
     final response = await http.get(
       Uri.parse(
-        'https://pokeapi.co/api/v2/pokemon?limit=50',
-        ),
-      );
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        List pokemons = data['results'];
-        List detailedPokemons = [];
+        'https://pokeapi.co/api/v2/pokemon?limit=$_pageSize&offset=$offset',
+      ),
+    );
 
-        for (var pokemon in pokemons) {
-          final detailResponse =
-              await http.get(Uri.parse(pokemon['url']));
+    if (response.statusCode != 200) {
+      throw Exception('Error al cargar Pokémon');
+    }
 
-          if (detailResponse.statusCode == 200) {
-            detailedPokemons.add(
-              jsonDecode(detailResponse.body),
-            );
-          }
+    final data = jsonDecode(response.body);
+
+    final List pokemons = data['results'];
+
+    final detailedPokemons = await Future.wait(
+      pokemons.map((pokemon) async {
+        final detailResponse = await http.get(
+          Uri.parse(pokemon['url']),
+        );
+
+        if (detailResponse.statusCode == 200) {
+          return jsonDecode(detailResponse.body);
         }
 
-        setState(() {
-          allPokemons = detailedPokemons;
-          filteredPokemons = detailedPokemons;
-        });
-      }
+        return null;
+      }),
+    );
+    return detailedPokemons
+    .where((pokemon) => pokemon != null)
+    .toList();
     }
 
   @override
-  void initState() {
-    super.initState();
-    fetchPokemons();
-  }
-
-  void searchPokemon(String query) {
-    setState(() {
-      filteredPokemons = allPokemons.where((pokemon) {
-        return pokemon['name'].toString().toLowerCase().contains(query.toLowerCase());
-      }).toList();
-    });
+  void dispose() {
+    _pagingController.dispose();
+    super.dispose();
   }
 
   @override
@@ -83,170 +91,160 @@ class _PokemonPageState extends State<PokemonPage> {
       appBar: AppBar(
         title: const Text('Pokémon API Flutter'),
         centerTitle: true,
-        backgroundColor: Colors.red,
+        backgroundColor: Colors.purple,
         foregroundColor: Colors.white,
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: TextField(
-              controller: searchController,
-              onChanged: searchPokemon,
-              decoration: InputDecoration(
-                hintText: 'Buscar Pokémon...',
-                prefixIcon: const Icon(Icons.search),
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  borderSide: BorderSide.none,
-                ),
-              ),
+      body: PagingListener(
+        controller: _pagingController,
+        builder: (context, state, fetchNextPage) {
+          return PagedGridView<int, dynamic>(
+            state: state,
+            fetchNextPage: fetchNextPage,
+            padding: const EdgeInsets.all(10),
+            gridDelegate:
+                const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              childAspectRatio: 0.82,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 12,
             ),
-          ),
-          Expanded(
-            child: allPokemons.isEmpty ? const Center( child: CircularProgressIndicator(), ) : GridView.builder(
-              padding: const EdgeInsets.all(10),
-              itemCount: filteredPokemons.length,
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                childAspectRatio: 0.82,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-              ),
-              itemBuilder: (context, index) {
-                  final name = filteredPokemons[index]['name'];
-                  final id = filteredPokemons[index]['id'];
-                  final image = filteredPokemons[index]['sprites']['front_default'];
-                  final types = filteredPokemons[index]['types'] as List;
-                  final baseExperience = filteredPokemons[index]['base_experience'];
-                  final forms = filteredPokemons[index]['forms'] as List;
-                  final height = filteredPokemons[index]['height'];
-                  final weight = filteredPokemons[index]['weight'];
-                  final abilities = filteredPokemons[index]['abilities'] as List;
-                  final moves = filteredPokemons[index]['moves'] as List;
-                  final stats = filteredPokemons[index]['stats'] as List;
+            builderDelegate: PagedChildBuilderDelegate<dynamic>(
+              itemBuilder: (context, pokemon, index) {
+                final name = pokemon['name'];
+                final id = pokemon['id'];
+                final image =
+                    pokemon['sprites']['front_default'];
+                final types = pokemon['types'] as List;
+                final baseExperience =
+                    pokemon['base_experience'];
+                final forms = pokemon['forms'] as List;
+                final height = pokemon['height'];
+                final weight = pokemon['weight'];
+                final abilities =
+                    pokemon['abilities'] as List;
+                final moves =
+                    pokemon['moves'] as List;
+                final stats =
+                    pokemon['stats'] as List;
 
                 return Card(
                   elevation: 6,
                   shadowColor: Colors.black26,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular( 20),
+                    borderRadius:
+                        BorderRadius.circular(20),
                   ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment .center,
-                    children: [
-                      Image.network(
-                        image,
-                        height: 100,
-                        loadingBuilder: (context, child, progress) {
-                          if (progress == null) {
-                            return child;
-                          }
-                          return const SizedBox(
-                            height: 100,
-                            child: Center(
-                              child: CircularProgressIndicator(),
-                            ),
-                          );
-                        },
-                      ),
-                      const SizedBox( height: 5),
-                      Container(
-                        padding: const EdgeInsets .symmetric( horizontal: 10, vertical: 4, ),
-                        decoration: BoxDecoration(
-                          color: Colors.red .shade100,
-                          borderRadius: BorderRadius .circular( 20),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      children: [
+                        Image.network(
+                          image,
+                          height: 100,
                         ),
-                        child: Text(
-                          '#$id',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
+
+                        const SizedBox(height: 5),
+
+                        Container(
+                          padding:
+                              const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.red.shade100,
+                            borderRadius:
+                                BorderRadius.circular(
+                                    20),
+                          ),
+                          child: Text(
+                            '#$id',
+                            style: const TextStyle(
+                              fontWeight:
+                                  FontWeight.bold,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox( height: 10),
-                      Text(
-                        name .toString() .toUpperCase(),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
+
+                        const SizedBox(height: 10),
+
+                        Text(
+                          name
+                              .toString()
+                              .toUpperCase(),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight:
+                                FontWeight.bold,
+                          ),
                         ),
-                      ),
-                      Text(
-                        'Tipo: ${types.map((t) => t['type']['name']).join(', ')}',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: Colors.black54,
+
+                        Text(
+                          'Tipo: ${types.map((t) => t['type']['name']).join(', ')}',
+                          textAlign: TextAlign.center,
                         ),
-                      ),
-                      Text(
-                        'Experiencia Base: $baseExperience',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: Colors.black54,
+
+                        Text(
+                          'Experiencia: $baseExperience',
+                          textAlign: TextAlign.center,
                         ),
-                      ),
-                      Text(
-                        'Formas: ${forms.map((f) => f['name']).join(', ')}',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: Colors.black54,
+
+                        Text(
+                          'Formas: ${forms.map((f) => f['name']).join(', ')}',
+                          textAlign: TextAlign.center,
                         ),
-                      ),
-                      Text(
-                        'Altura: $height',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: Colors.black54,
+
+                        Text(
+                          'Altura: $height',
+                          textAlign: TextAlign.center,
                         ),
-                      ),
-                      Text(
-                        'Peso: $weight',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: Colors.black54,
+
+                        Text(
+                          'Peso: $weight',
+                          textAlign: TextAlign.center,
                         ),
-                      ),
-                      Text(
-                        'Habilidades: ${abilities.map((a) => a['ability']['name']).join(', ')}',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: Colors.black54,
+
+                        Text(
+                          'Habilidades: ${abilities.map((a) => a['ability']['name']).join(', ')}',
+                          textAlign: TextAlign.center,
                         ),
-                      ),
-                      Text(
-                        'Movimientos: ${moves.take(4).map((m) => m['move']['name']).join(', ')}',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: Colors.black54,
+
+                        Text(
+                          'Movimientos: ${moves.take(4).map((m) => m['move']['name']).join(', ')}',
+                          textAlign: TextAlign.center,
                         ),
-                      ),
-                      Text(
-                        'Stats: ${stats.take(4).map((s) => '${s['stat']['name']}: ${s['base_stat']}').join(', ')}',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: Colors.black54,
+
+                        Text(
+                          'Stats: ${stats.take(4).map((s) => '${s['stat']['name']}: ${s['base_stat']}').join(', ')}',
+                          textAlign: TextAlign.center,
                         ),
-                      ),
-  
-                    ],
+                      ],
+                    ),
                   ),
                 );
               },
+              firstPageProgressIndicatorBuilder:
+                  (_) => const Center(
+                child: CircularProgressIndicator(),
+              ),
+
+              newPageProgressIndicatorBuilder:
+                  (_) => const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: CircularProgressIndicator(),
+                ),
+              ),
+
+              firstPageErrorIndicatorBuilder:
+                  (_) => const Center(
+                child: Text(
+                  'Error al cargar Pokémon',
+                ),
+              ),
             ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
